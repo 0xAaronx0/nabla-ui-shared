@@ -13,20 +13,24 @@ submodule is checked out into the build context, unlike a sibling symlink).
 | File | Exports |
 |------|---------|
 | `format.js` | `fmtUsd`, `esc`, `fmtAmt`, `fmtTok`, `fmtPct`, `fmtInt`, `aprPair`, `fmtCountdown` |
-| `abis.js` | `ERC20_ABI`, `ROUTER_PYTH_ABI` |
+| `poolMath.js` | `normSym`, `scale`, `aprPct`, `hubLetter`, `HUB_NAMES`, `HUB_ORDER` |
+| `pyth.js` | `cleanFeed`, `pythChainFee`, `fetchVaa(cfg, feedIds, hermesUrl)`, `fetchHermes(feedIds, hermesUrl)` |
+| `buildHub.js` | `buildHub(bsp, client, priceByAddr, rawOf)` — the per-hub loader (computes `worthPerShare`) |
+| `abis.js` | `ERC20_ABI`, `ROUTER_PYTH_ABI`, `SWAP_POOL_ABI`, `BACKSTOP_ABI`, `BACKSTOP_WORTH_ABI`, `STAKING_TX_ABI` |
 
 Everything here is **byte-identical** across both apps. Edit here, commit, then bump
 the submodule pointer in each app (`git -C <app> submodule update --remote src/shared`).
 
-## Not yet shared (pending reconciliation, v2)
+`pyth.js` imports no app config — `fetchVaa`/`fetchHermes` take `hermesUrl` as a param;
+each app's `live.js` re-exports a thin wrapper that binds its `config.HERMES_URL`, so
+`main.js`'s `lv.fetchVaa(cfg, feeds)` / `lv.pythChainFee` public API is unchanged.
 
-These diverged between the apps and need to be normalised to a common shape before
-they can move here — doing so is the high-value dedup (the worthPerShare bug lived in
-this layer):
+## Still local per app (genuinely repo-specific)
 
-- `SWAP_POOL_ABI` (named vs unnamed `quoteWithdraw` outputs)
-- backstop ABIs (`BACKSTOP_ABI` vs split `BACKSTOP_VIEW_ABI` + `BACKSTOP_TX_ABI`)
-- `fetchVaa` / `fetchHermes` (param name + body differ) and the `buildHub` loader
+- HyperEVM native, no-Pyth: `ROUTER_SWAP_ABI` (the `…WithoutPriceFeedUpdate` variant),
+  `ORACLE_GETPRICE_ABI`, `EMPTY_PRICE_UPDATE`, and the native `loadLiveData` loader.
+- Each app's outer loader (`loadAltChainData` / `loadLiveData`): subgraph queries,
+  price-resolution, client caches, and `isStable`/config-bound helpers.
 
 ## Consuming app requirement
 
