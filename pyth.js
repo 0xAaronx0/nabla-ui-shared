@@ -12,9 +12,32 @@ export const cleanFeed = (f) => (f ? String(f).replace(/^0x/, "").toLowerCase() 
    - priceUpdateData (bytes[]) = VAAs: Base/Arbitrum from Pyth Hermes; Berachain from
      Nabla's own antenna service (with a WBTC→BTC feed substitution).
    - chains flagged by detectPushOracle() (push-feed adapter on-chain) send [] and 0. */
-const PYTH_CHAIN_FEE = { 8453: 4000000000000n, 42161: 4000000000000n, 80094: 2500000000000000n };
+const PYTH_CHAIN_FEE = { 8453: 4000000000000n, 42161: 4000000000000n, 80094: 0n }; // Berachain: DirectPriceOracle.getUpdateFee() is 0, any value sent would be stranded in the pool
 export const pythChainFee = (chainId) => (pushOracleChains.has(chainId) ? 0n : (PYTH_CHAIN_FEE[chainId] ?? 1n));
 const NABLA_PRICED_CHAINS = new Set([80094, 42220]); // berachain (+ celo) use antenna.nabla.fi
+export const isNablaPricedChain = (chainId) => NABLA_PRICED_CHAINS.has(chainId);
+const ANTENNA_URL = "https://antenna.nabla.fi/v1/updates/price/latest";
+const ANTENNA_MAX_AGE_MS = 5 * 60_000;
+/* Antenna (Nabla's own price service, feeds the DirectPriceOracle on the antenna chains)
+   latest prices -> { feedId(no 0x): float USD }. parsed[].price.price is USD x 1e8,
+   publish_time is in ms; WBTC is served under the BTC feed id (same substitution as
+   fetchVaa). Entries older than 5 min are dropped. */
+export async function fetchAntennaPrices(feedIds) {
+  const ids = [...new Set(feedIds.map(cleanFeed))].filter((f) => /^[0-9a-f]{64}$/.test(f) && f !== "0".repeat(64));
+  if (!ids.length) return {};
+  const mapped = [...new Set(ids.map((id) => (id === WBTC_FEED ? BTC_FEED : id)))];
+  const res = await fetch(ANTENNA_URL + "?" + mapped.map((i) => "ids[]=" + i).join("&"));
+  if (!res.ok) throw new Error("antenna " + res.status);
+  const json = await res.json();
+  const byFeed = {};
+  for (const p of json.parsed || []) {
+    const px = Number(p.price?.price) / 1e8, t = Number(p.price?.publish_time);
+    if (px > 0 && (!t || Date.now() - t < ANTENNA_MAX_AGE_MS)) byFeed[cleanFeed(p.id)] = px;
+  }
+  const out = {};
+  for (const id of ids) { const v = byFeed[id === WBTC_FEED ? BTC_FEED : id]; if (v != null) out[id] = v; }
+  return out;
+}
 
 /* ---- push-oracle detection (Pyth Hermes key-gated 2026-08-26, antenna empty since) ----
    A chain whose router adapter is a PUSH-feed adapter (Chainlink/RedStone-style, e.g.
@@ -151,6 +174,11 @@ export async function fetchVaa(cfg, feedIds, hermesUrl) {
   const res = await fetch(url);
   if (!res.ok) throw new Error("price update " + res.status);
   const data = await res.json();
+  if (NABLA_PRICED_CHAINS.has(cfg.chain.id)) {
+    const got = new Set((data.parsed || []).map((p) => cleanFeed(p.id)));
+    const missing = ids.filter((id) => !got.has(id === WBTC_FEED ? BTC_FEED : id));
+    if (missing.length) throw new Error("Antenna has no price for " + missing.length + " of " + ids.length + " feeds (" + missing.map((m) => m.slice(0, 8)).join(", ") + ") - the on-chain oracle would stay stale");
+  }
   return (data.binary?.data || []).map((d) => "0x" + d);
 }
 
